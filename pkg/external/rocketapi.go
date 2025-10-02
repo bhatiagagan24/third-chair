@@ -49,8 +49,8 @@ func InitRocketAPI() {
 
 // RocketAPIResponse represents the wrapper response from RocketAPI
 type RocketAPIResponse struct {
-	Status  string `json:"status"`
-	Message string `json:"message"`
+	Status   string `json:"status"`
+	Message  string `json:"message"`
 	Response struct {
 		StatusCode int             `json:"status_code"`
 		Body       json.RawMessage `json:"body"`
@@ -59,15 +59,15 @@ type RocketAPIResponse struct {
 
 // RocketAPIUser represents the user data from RocketAPI
 type RocketAPIUser struct {
-	ID              string `json:"id"`
-	Username        string `json:"username"`
-	FullName        string `json:"full_name"`
-	Biography       string `json:"biography"`
-	IsVerified      bool   `json:"is_verified"`
-	IsBusinessAccount bool `json:"is_business_account"`
-	IsProfessionalAccount bool `json:"is_professional_account"`
-	IsPrivate       bool   `json:"is_private"`
-	CategoryName    string `json:"category_name"`
+	ID                    string `json:"id"`
+	Username              string `json:"username"`
+	FullName              string `json:"full_name"`
+	Biography             string `json:"biography"`
+	IsVerified            bool   `json:"is_verified"`
+	IsBusinessAccount     bool   `json:"is_business_account"`
+	IsProfessionalAccount bool   `json:"is_professional_account"`
+	IsPrivate             bool   `json:"is_private"`
+	CategoryName          string `json:"category_name"`
 
 	EdgeFollow struct {
 		Count int64 `json:"count"`
@@ -216,27 +216,42 @@ func ScrapeInstagramUser(ctx context.Context, username string) (*database.User, 
 
 	// Parse the actual user data
 	var userResp struct {
-		User RocketAPIUser `json:"user"`
+		Data struct {
+			User RocketAPIUser `json:"user"`
+		} `json:"data"`
 	}
 
+	// Log the raw response body for debugging
+	log.Debug().
+		Str("username", username).
+		Str("raw_body", string(resp.Response.Body)).
+		Msg("parsing user data from RocketAPI response")
+
 	if err := json.Unmarshal(resp.Response.Body, &userResp); err != nil {
+		// Log the parsing error with more context
+		log.Error().
+			Err(err).
+			Str("username", username).
+			Str("raw_body", string(resp.Response.Body)).
+			Int("status_code", resp.Response.StatusCode).
+			Msg("failed to parse user data - unexpected response format")
 		return nil, fmt.Errorf("failed to parse user data: %w", err)
 	}
 
 	// Convert RocketAPI user to our database user model
 	user := &database.User{
-		ID:                    userResp.User.ID,
-		Username:              userResp.User.Username,
-		FullName:              sql.NullString{String: userResp.User.FullName, Valid: userResp.User.FullName != ""},
-		Biography:             sql.NullString{String: userResp.User.Biography, Valid: userResp.User.Biography != ""},
-		IsVerified:            userResp.User.IsVerified,
-		IsBusinessAccount:     userResp.User.IsBusinessAccount,
-		IsProfessionalAccount: userResp.User.IsProfessionalAccount,
-		IsPrivate:             userResp.User.IsPrivate,
-		CategoryName:          sql.NullString{String: userResp.User.CategoryName, Valid: userResp.User.CategoryName != ""},
-		Followers:             userResp.User.EdgeFollowedBy.Count,
-		Following:             userResp.User.EdgeFollow.Count,
-		Posts:                 userResp.User.EdgeOwnerToTimelineMedia.Count,
+		ID:                    userResp.Data.User.ID,
+		Username:              userResp.Data.User.Username,
+		FullName:              sql.NullString{String: userResp.Data.User.FullName, Valid: userResp.Data.User.FullName != ""},
+		Biography:             sql.NullString{String: userResp.Data.User.Biography, Valid: userResp.Data.User.Biography != ""},
+		IsVerified:            userResp.Data.User.IsVerified,
+		IsBusinessAccount:     userResp.Data.User.IsBusinessAccount,
+		IsProfessionalAccount: userResp.Data.User.IsProfessionalAccount,
+		IsPrivate:             userResp.Data.User.IsPrivate,
+		CategoryName:          sql.NullString{String: userResp.Data.User.CategoryName, Valid: userResp.Data.User.CategoryName != ""},
+		Followers:             userResp.Data.User.EdgeFollowedBy.Count,
+		Following:             userResp.Data.User.EdgeFollow.Count,
+		Posts:                 userResp.Data.User.EdgeOwnerToTimelineMedia.Count,
 		ScrapedAt:             time.Now(),
 	}
 

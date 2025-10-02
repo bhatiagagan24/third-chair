@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/rs/zerolog/log"
 )
@@ -34,6 +35,58 @@ func GetUserByUsername(ctx context.Context, username string) (*User, error) {
 	}
 
 	return &user, nil
+}
+
+// GetUsersByUsername retrieves multiple users by their usernames
+func GetUsersByUsername(ctx context.Context, usernames []string) ([]*User, error) {
+	if len(usernames) == 0 {
+		return []*User{}, nil
+	}
+
+	// Build placeholders for IN clause ($1, $2, $3, ...)
+	placeholders := make([]string, len(usernames))
+	args := make([]interface{}, len(usernames))
+	for i, username := range usernames {
+		placeholders[i] = fmt.Sprintf("$%d", i+1)
+		args[i] = username
+	}
+
+	// Build the query with IN clause using placeholders
+	query := fmt.Sprintf(`
+		SELECT id, username, full_name, biography, is_verified,
+		       is_business_account, is_professional_account, is_private,
+		       category_name, followers, following, posts, scraped_at,
+		       created_at, updated_at
+		FROM instagram_users
+		WHERE username IN (%s)
+	`, strings.Join(placeholders, ", "))
+
+	rows, err := DB.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query users by usernames: %w", err)
+	}
+	defer rows.Close()
+
+	var users []*User
+	for rows.Next() {
+		var user User
+		err := rows.Scan(
+			&user.ID, &user.Username, &user.FullName, &user.Biography,
+			&user.IsVerified, &user.IsBusinessAccount, &user.IsProfessionalAccount,
+			&user.IsPrivate, &user.CategoryName, &user.Followers, &user.Following,
+			&user.Posts, &user.ScrapedAt, &user.CreatedAt, &user.UpdatedAt,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("failed to scan user row: %w", err)
+		}
+		users = append(users, &user)
+	}
+
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating over user rows: %w", err)
+	}
+
+	return users, nil
 }
 
 // GetUserByID retrieves a user by ID

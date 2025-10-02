@@ -35,6 +35,8 @@ func InitRouter(config *utils.Config) *gin.Engine {
 		instagramGroup.GET("/user/:username", instagram.GetUserHandler)
 
 		// New batch endpoint (to be implemented by candidate)
+		// rocket api -> 500 rpm
+		// users in body param
 		instagramGroup.POST("/users/batch", instagram.BatchProcessUsersHandler)
 
 		// Helper endpoint for testing

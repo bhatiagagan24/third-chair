@@ -20,28 +20,28 @@ type BatchResponse struct {
 
 // UserResult represents the result for a single user
 type UserResult struct {
-	Username    string               `json:"username"`
-	Status      string               `json:"status"` // "success", "error"
-	User        *database.User       `json:"user,omitempty"`
-	Error       string               `json:"error,omitempty"`
-	ProcessedAt time.Time           `json:"processed_at"`
+	Username    string         `json:"username"`
+	Status      string         `json:"status"` // "success", "error"
+	User        *database.User `json:"user,omitempty"`
+	Error       string         `json:"error,omitempty"`
+	ProcessedAt time.Time      `json:"processed_at"`
 }
 
 // Summary represents batch processing summary statistics
 type Summary struct {
-	Total           int     `json:"total"`
-	Successful      int     `json:"successful"`
-	Failed          int     `json:"failed"`
-	DurationSeconds float64 `json:"duration_seconds"`
+	Total           int       `json:"total"`
+	Successful      int       `json:"successful"`
+	Failed          int       `json:"failed"`
+	DurationSeconds float64   `json:"duration_seconds"`
 	StartedAt       time.Time `json:"started_at"`
 	CompletedAt     time.Time `json:"completed_at"`
 }
 
 // UserResponse represents a single user response
 type UserResponse struct {
-	User  database.User    `json:"user"`
+	User  database.User       `json:"user"`
 	Stats *database.UserStats `json:"stats,omitempty"`
-	Meta  ResponseMeta     `json:"meta"`
+	Meta  ResponseMeta        `json:"meta"`
 }
 
 // ResponseMeta provides metadata about the response
@@ -56,4 +56,10 @@ type ProgressUpdate struct {
 	Total     int     `json:"total"`
 	Progress  float64 `json:"progress"` // 0-100
 	Status    string  `json:"status"`
+}
+
+type BatchApiResponse struct {
+	FoundUsernames  int `json:"foundUsernames"`
+	NewUsernames    int `json:"newUsername"`
+	FailedUsernames int `json:"failedUsernames"`
 }
