@@ -1,12 +1,14 @@
 package instagram
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"instagram-user-processor/pkg/database"
 	"instagram-user-processor/pkg/external"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -154,28 +156,131 @@ func BatchProcessUsersHandler(c *gin.Context) {
 
 	// TODO: CANDIDATE IMPLEMENTS THIS
 
-	// PLACEHOLDER RESPONSE - REPLACE WITH ACTUAL IMPLEMENTATION
-	c.JSON(http.StatusNotImplemented, gin.H{
-		"error": "batch processing not implemented yet",
-		"task":  "Implement parallel processing of Instagram users",
-		"requirements": []string{
-			"Process users in parallel with configurable concurrency",
-			"Respect RocketAPI rate limits (10 req/sec)",
-			"Handle individual user failures gracefully",
-			"Return detailed status for each user",
-			"Implement timeout handling",
-		},
-		"hints": map[string]interface{}{
-			"functions_to_use": []string{
-				"external.ScrapeInstagramUser(ctx, username)",
-				"database.UpsertUser(ctx, user)",
-			},
-			"patterns_to_implement": []string{
-				"Worker pool pattern",
-				"Rate limiting across workers",
-				"Error aggregation",
-				"Progress tracking",
-			},
-		},
-	})
+	// Get user data from database first
+	existingUsers, err := database.GetUsersByUsername(c.Request.Context(), req.Usernames)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		log.Error().Err(err).Msg("database error")
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": "database error",
+		})
+		return
+	}
+
+	// Create a map of found usernames for quick lookup
+	foundUsernames := make(map[string]bool)
+	for _, user := range existingUsers {
+		foundUsernames[user.Username] = true
+	}
+
+	// Find usernames that were not returned by the query but were in the request
+	var missingUsernames []string
+	for _, username := range req.Usernames {
+		if !foundUsernames[username] {
+			missingUsernames = append(missingUsernames, username)
+		}
+	}
+
+	log.Info().
+		Int("existing_users", len(existingUsers)).
+		Int("missing_users", len(missingUsernames)).
+		Strs("missing_usernames", missingUsernames).
+		Msg("analyzed database results")
+
+	// Create timeout context
+	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Duration(req.TimeoutSeconds)*time.Second)
+	defer cancel()
+
+	// Process missing usernames concurrently
+	var newlyScrapedUsers []*database.User
+	var failedCount int
+	if len(missingUsernames) > 0 {
+		newlyScrapedUsers, failedCount = processMissingUsersConcurrently(ctx, missingUsernames, req.MaxConcurrency)
+	}
+
+	response := BatchApiResponse{
+		FoundUsernames:  len(foundUsernames),
+		NewUsernames:    len(newlyScrapedUsers),
+		FailedUsernames: failedCount,
+	}
+
+	c.JSON(http.StatusOK, response)
+}
+
+// processMissingUsersConcurrently processes missing users with controlled concurrency
+func processMissingUsersConcurrently(ctx context.Context, missingUsernames []string, maxConcurrency int) ([]*database.User, int) {
+	// Create channels for work distribution and results
+	usernameChan := make(chan string, len(missingUsernames))
+	resultChan := make(chan *database.User, len(missingUsernames))
+
+	// Start workers
+	var wg sync.WaitGroup
+	for i := 0; i < maxConcurrency; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for username := range usernameChan {
+				select {
+				case <-ctx.Done():
+					return
+				default:
+					// Scrape user from external API
+					scrapedUser, err := external.ScrapeInstagramUser(ctx, username)
+					if err != nil {
+						log.Error().Err(err).Str("username", username).Msg("failed to scrape user")
+						resultChan <- nil
+						continue
+					}
+
+					// Store in database
+					if err := database.UpsertUser(ctx, scrapedUser); err != nil {
+						log.Error().Err(err).Str("username", username).Msg("failed to store user")
+					} else {
+						log.Info().
+							Str("username", scrapedUser.Username).
+							Str("user_id", scrapedUser.ID).
+							Msg("successfully stored user in database")
+					}
+
+					resultChan <- scrapedUser
+				}
+			}
+		}()
+	}
+
+	// Send usernames to workers
+	go func() {
+		defer close(usernameChan)
+		for _, username := range missingUsernames {
+			select {
+			case <-ctx.Done():
+				return
+			case usernameChan <- username:
+			}
+		}
+	}()
+
+	// Wait for workers to complete
+	go func() {
+		wg.Wait()
+		close(resultChan)
+	}()
+
+	// Collect results
+	var scrapedUsers []*database.User
+	failedCount := 0
+	for user := range resultChan {
+		if user != nil {
+			scrapedUsers = append(scrapedUsers, user)
+		} else {
+			failedCount++
+		}
+	}
+
+	log.Info().
+		Int("successful_scrapes", len(scrapedUsers)).
+		Int("failed_scrapes", failedCount).
+		Int("total_attempted", len(missingUsernames)).
+		Msg("completed concurrent user processing")
+
+	return scrapedUsers, failedCount
 }
